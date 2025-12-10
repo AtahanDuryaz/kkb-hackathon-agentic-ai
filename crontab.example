@@ -1,0 +1,160 @@
+# ============================================================
+# CRON JOB CONFIGURATION - RG SCRAPER DAILY
+# ============================================================
+# rg_scraper_core'un daily komutunu her gün 01:00'de çalıştırır
+# ============================================================
+
+# Crontab formatı:
+# ┌───────────── dakika (0 - 59)
+# │ ┌───────────── saat (0 - 23)
+# │ │ ┌───────────── ayın günü (1 - 31)
+# │ │ │ ┌───────────── ay (1 - 12)
+# │ │ │ │ ┌───────────── haftanın günü (0 - 6) (Pazar=0 veya 7)
+# │ │ │ │ │
+# * * * * * çalıştırılacak komut
+
+# ============================================================
+# DOCKER COMPOSE İLE CRON
+# ============================================================
+
+# Her gün 01:00'de daily scraper'ı çalıştır
+0 1 * * * cd /opt/rg-scraper && /usr/local/bin/docker-compose run --rm scraper daily >> /var/log/rg_scraper.log 2>&1
+
+# Her gün 02:00'de expired ban'leri deaktive et (opsiyonel - DB içinde stored procedure ile de yapılabilir)
+0 2 * * * cd /opt/rg-scraper && /usr/local/bin/docker-compose run --rm scraper deactivate-expired >> /var/log/rg_scraper_deactivate.log 2>&1
+
+# Her Pazar 03:00'de backfill (son 30 gün) - güvenlik amaçlı re-parse
+0 3 * * 0 cd /opt/rg-scraper && /usr/local/bin/docker-compose run --rm scraper backfill --days 30 >> /var/log/rg_scraper_backfill.log 2>&1
+
+# ============================================================
+# STANDALONE DOCKER İLE CRON (docker-compose kullanmadan)
+# ============================================================
+
+# Her gün 01:00'de daily scraper (standalone Docker container)
+0 1 * * * /usr/bin/docker run --rm \
+  --network rg_network \
+  -e DATABASE_URL="postgresql://rg_admin:password@rg_postgres:5432/rg_yasak" \
+  rg-scraper-core:latest daily >> /var/log/rg_scraper.log 2>&1
+
+# ============================================================
+# KUBERNETES CRONJOB (K8s deployment için)
+# ============================================================
+# apiVersion: batch/v1
+# kind: CronJob
+# metadata:
+#   name: rg-scraper-daily
+#   namespace: rg-scraper
+# spec:
+#   schedule: "0 1 * * *"  # Her gün 01:00
+#   successfulJobsHistoryLimit: 3
+#   failedJobsHistoryLimit: 3
+#   jobTemplate:
+#     spec:
+#       template:
+#         spec:
+#           containers:
+#           - name: scraper
+#             image: rg-scraper-core:latest
+#             args: ["daily"]
+#             env:
+#             - name: DATABASE_URL
+#               valueFrom:
+#                 secretKeyRef:
+#                   name: rg-scraper-secrets
+#                   key: database-url
+#           restartPolicy: OnFailure
+
+# ============================================================
+# CRONTAB KURULUM (Linux/macOS)
+# ============================================================
+
+# 1. Crontab dosyasını düzenle:
+#    crontab -e
+
+# 2. Yukarıdaki satırlardan birini ekle
+
+# 3. Crontab'ı kaydet ve kapat
+
+# 4. Mevcut cron job'ları görüntüle:
+#    crontab -l
+
+# 5. Cron servisini yeniden başlat:
+#    sudo systemctl restart cron        # Ubuntu/Debian
+#    sudo systemctl restart crond       # CentOS/RHEL
+
+# ============================================================
+# WINDOWS TASK SCHEDULER (Windows için alternatif)
+# ============================================================
+
+# PowerShell ile Task Scheduler oluşturma:
+
+# $action = New-ScheduledTaskAction -Execute "docker-compose" `
+#   -Argument "run --rm scraper daily" `
+#   -WorkingDirectory "C:\rg-scraper"
+# 
+# $trigger = New-ScheduledTaskTrigger -Daily -At "01:00AM"
+# 
+# $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable
+# 
+# Register-ScheduledTask -TaskName "RG Scraper Daily" `
+#   -Action $action `
+#   -Trigger $trigger `
+#   -Settings $settings `
+#   -Description "RG Scraper günlük çalıştırma görevi"
+
+# ============================================================
+# LOG ROTATION (Önerilen)
+# ============================================================
+
+# /etc/logrotate.d/rg-scraper dosyası oluştur:
+# 
+# /var/log/rg_scraper*.log {
+#     daily
+#     rotate 30
+#     compress
+#     delaycompress
+#     missingok
+#     notifempty
+#     create 0640 root root
+#     sharedscripts
+#     postrotate
+#         /usr/bin/docker-compose -f /opt/rg-scraper/docker-compose.yml restart scraper > /dev/null 2>&1 || true
+#     endscript
+# }
+
+# ============================================================
+# MONITORING & ALERTING
+# ============================================================
+
+# Cron job başarısız olursa email gönder:
+# MAILTO=admin@example.com
+# 0 1 * * * cd /opt/rg-scraper && /usr/local/bin/docker-compose run --rm scraper daily || echo "RG Scraper failed at $(date)" | mail -s "RG Scraper Alert" admin@example.com
+
+# Healthcheck ile monitoring:
+# */5 * * * * curl -f http://localhost:8000/health || echo "Report Service down at $(date)" | mail -s "API Alert" admin@example.com
+
+# ============================================================
+# BEST PRACTICES
+# ============================================================
+
+# 1. Mutlaka log dosyası kullanın (debugging için)
+# 2. Log rotation yapılandırın (disk dolmasın)
+# 3. Cron job'un çalışıp çalışmadığını monitör edin
+# 4. Başarısız durumlar için alerting kurun
+# 5. Absolute path kullanın (cd /opt/rg-scraper)
+# 6. Environment variables'ı .env dosyasından okuyun
+# 7. Docker network'ü doğru yapılandırın
+# 8. Timezone'u ayarlayın (TZ=Europe/Istanbul)
+
+# ============================================================
+# TIMEZONE AYARLAMA
+# ============================================================
+
+# Cron job'un doğru timezone'da çalışması için:
+# TZ=Europe/Istanbul
+# 0 1 * * * cd /opt/rg-scraper && /usr/local/bin/docker-compose run --rm scraper daily
+
+# Veya sistem timezone'unu ayarlayın:
+# sudo timedatectl set-timezone Europe/Istanbul
+
+# ============================================================

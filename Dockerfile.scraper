@@ -1,0 +1,109 @@
+# ============================================================
+# RG SCRAPER CORE - DOCKERFILE
+# ============================================================
+# Python 3.10+ üzerinde çalışan, tüm bağımlılıkları yükleyen
+# ve CLI komutlarını çalıştırmaya hazır optimize Dockerfile
+#
+# Build: docker build -f Dockerfile.scraper -t rg-scraper-core:latest .
+# Run:   docker run -it --rm rg-scraper-core:latest rg-scraper --help
+# ============================================================
+
+# ============================================================
+# STAGE 1: Builder
+# ============================================================
+FROM python:3.11-slim as builder
+
+# Metadata
+LABEL maintainer="KKB Hackathon Team"
+LABEL description="RG Scraper Core - PDF Parser & Database Service"
+LABEL version="1.0.0"
+
+# Ortam değişkenleri
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+# Sistem bağımlılıkları (build dependencies)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gcc \
+    g++ \
+    build-essential \
+    libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Çalışma dizini
+WORKDIR /app
+
+# Requirements'ı kopyala ve bağımlılıkları yükle
+COPY requirements.txt .
+RUN pip install --upgrade pip && \
+    pip install --no-cache-dir -r requirements.txt
+
+# ============================================================
+# STAGE 2: Runtime
+# ============================================================
+FROM python:3.11-slim
+
+# Ortam değişkenleri
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PATH="/app/.local/bin:$PATH"
+
+# Runtime bağımlılıkları (sadece çalışma zamanı için gerekli)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libpq5 \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Çalışma dizini
+WORKDIR /app
+
+# Python bağımlılıklarını builder'dan kopyala
+COPY --from=builder /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
+COPY --from=builder /usr/local/bin /usr/local/bin
+
+# Uygulama kodunu kopyala
+COPY rg_scraper/ ./rg_scraper/
+COPY app.py .
+COPY setup_test.py .
+
+# CLI komutları için executable olarak işaretle
+RUN chmod +x rg_scraper/cli.py
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD python -c "import sys; sys.exit(0)" || exit 1
+
+# Varsayılan komut (override edilebilir)
+ENTRYPOINT ["python", "-m", "rg_scraper.cli"]
+CMD ["--help"]
+
+# ============================================================
+# KULLANIM ÖRNEKLERİ
+# ============================================================
+# 
+# 1. Help:
+#    docker run --rm rg-scraper-core:latest --help
+#
+# 2. Backfill (tüm PDF'leri parse et):
+#    docker run --rm \
+#      -e DATABASE_URL="postgresql://user:pass@db:5432/rg_yasak" \
+#      rg-scraper-core:latest backfill
+#
+# 3. Daily (son 7 günün PDF'lerini parse et):
+#    docker run --rm \
+#      -e DATABASE_URL="postgresql://user:pass@db:5432/rg_yasak" \
+#      rg-scraper-core:latest daily
+#
+# 4. Custom date range:
+#    docker run --rm \
+#      -e DATABASE_URL="postgresql://user:pass@db:5432/rg_yasak" \
+#      rg-scraper-core:latest backfill --start-date 2024-01-01 --end-date 2024-12-31
+#
+# 5. Interactive shell:
+#    docker run -it --rm \
+#      -e DATABASE_URL="postgresql://user:pass@db:5432/rg_yasak" \
+#      rg-scraper-core:latest /bin/bash
+#
+# ============================================================

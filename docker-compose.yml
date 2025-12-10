@@ -1,0 +1,201 @@
+# ============================================================
+# DOCKER COMPOSE - RG SCRAPER ECOSYSTEM
+# ============================================================
+# PostgreSQL + RG Scraper Core + Report Service (FastAPI)
+#
+# Kullanım:
+#   docker-compose up -d              # Tüm servisleri başlat
+#   docker-compose down               # Tüm servisleri durdur
+#   docker-compose logs -f            # Logları izle
+#   docker-compose ps                 # Servislerin durumu
+#   docker-compose exec db psql -U rg_admin -d rg_yasak  # PostgreSQL shell
+# ============================================================
+
+version: '3.8'
+
+# ============================================================
+# SERVICES
+# ============================================================
+services:
+
+  # ----------------------------------------------------------
+  # (1) PostgreSQL Database
+  # ----------------------------------------------------------
+  db:
+    image: postgres:15-alpine
+    container_name: rg_postgres
+    restart: unless-stopped
+    
+    environment:
+      POSTGRES_DB: rg_yasak
+      POSTGRES_USER: rg_admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rg_secure_password_2024}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=tr_TR.UTF-8"
+      PGDATA: /var/lib/postgresql/data/pgdata
+    
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/init.sql:/docker-entrypoint-initdb.d/init.sql  # İlk kurulum SQL scripti (opsiyonel)
+    
+    ports:
+      - "5432:5432"
+    
+    networks:
+      - rg_network
+    
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rg_admin -d rg_yasak"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # ----------------------------------------------------------
+  # (2) RG Scraper Core (CLI - Backfill & Daily)
+  # ----------------------------------------------------------
+  scraper:
+    build:
+      context: .
+      dockerfile: Dockerfile.scraper
+    
+    container_name: rg_scraper_core
+    restart: unless-stopped
+    
+    environment:
+      DATABASE_URL: postgresql://rg_admin:${POSTGRES_PASSWORD:-rg_secure_password_2024}@db:5432/rg_yasak
+      PYTHONUNBUFFERED: 1
+      LOG_LEVEL: INFO
+    
+    depends_on:
+      db:
+        condition: service_healthy
+    
+    networks:
+      - rg_network
+    
+    # Varsayılan komut: daily (her gün son 7 günün PDF'lerini parse eder)
+    # Override için: docker-compose run scraper backfill
+    command: ["daily"]
+    
+    # Cron job ile çalıştırmak için bu servisi disable edebilirsiniz
+    # profiles: ["manual"]  # Bu satırı uncomment ederseniz servis otomatik başlamaz
+
+  # ----------------------------------------------------------
+  # (3) Report Service (FastAPI Mikroservis)
+  # ----------------------------------------------------------
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    
+    container_name: report_service
+    restart: unless-stopped
+    
+    environment:
+      RG_DATABASE_URL: postgresql://rg_admin:${POSTGRES_PASSWORD:-rg_secure_password_2024}@db:5432/rg_yasak
+      PYTHONUNBUFFERED: 1
+      PORT: 8000
+      HOST: 0.0.0.0
+    
+    depends_on:
+      db:
+        condition: service_healthy
+    
+    ports:
+      - "8000:8000"
+    
+    networks:
+      - rg_network
+    
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    
+    # Production deployment için worker sayısını artırabilirsiniz
+    # command: ["uvicorn", "report_service:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "8"]
+
+# ============================================================
+# VOLUMES
+# ============================================================
+volumes:
+  postgres_data:
+    driver: local
+    name: rg_postgres_data
+
+# ============================================================
+# NETWORKS
+# ============================================================
+networks:
+  rg_network:
+    driver: bridge
+    name: rg_network
+
+# ============================================================
+# KULLANIM ÖRNEKLERİ
+# ============================================================
+#
+# 1. İlk Kurulum (DB + API):
+#    docker-compose up -d db api
+#    docker-compose logs -f
+#
+# 2. Backfill Çalıştır (tüm PDF'leri parse et):
+#    docker-compose run --rm scraper backfill
+#
+# 3. Daily Çalıştır (son 7 gün):
+#    docker-compose run --rm scraper daily
+#
+# 4. Custom date range:
+#    docker-compose run --rm scraper backfill --start-date 2024-01-01 --end-date 2024-12-31
+#
+# 5. API'yi test et:
+#    curl http://localhost:8000/health
+#    curl -X POST http://localhost:8000/generate_report \
+#      -H "Content-Type: application/json" \
+#      -d '{"firm_name": "ABC Şirket", "tax_id": "1234567890"}'
+#
+# 6. PostgreSQL'e bağlan:
+#    docker-compose exec db psql -U rg_admin -d rg_yasak
+#
+# 7. Servisleri durdur:
+#    docker-compose down
+#
+# 8. Servisleri durdur + verileri sil:
+#    docker-compose down -v
+#
+# 9. Belirli bir servisi restart et:
+#    docker-compose restart api
+#
+# 10. Logları izle:
+#     docker-compose logs -f api
+#     docker-compose logs -f scraper
+#     docker-compose logs -f db
+#
+# ============================================================
+# PRODUCTION DEPLOYMENT
+# ============================================================
+#
+# 1. .env dosyası oluştur:
+#    POSTGRES_PASSWORD=your_secure_password_here
+#
+# 2. Build ve başlat:
+#    docker-compose build
+#    docker-compose up -d
+#
+# 3. Cron job ile daily scraper (host makinede):
+#    0 1 * * * cd /path/to/project && docker-compose run --rm scraper daily >> /var/log/rg_scraper.log 2>&1
+#
+# 4. API için reverse proxy (Nginx örneği):
+#    server {
+#        listen 80;
+#        server_name api.example.com;
+#        location / {
+#            proxy_pass http://localhost:8000;
+#            proxy_set_header Host $host;
+#            proxy_set_header X-Real-IP $remote_addr;
+#        }
+#    }
+#
+# ============================================================

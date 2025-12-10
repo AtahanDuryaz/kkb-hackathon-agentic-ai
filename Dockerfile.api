@@ -1,0 +1,119 @@
+# ============================================================
+# REPORT SERVICE - DOCKERFILE
+# ============================================================
+# FastAPI mikroservisi için Uvicorn ile çalışan Dockerfile
+#
+# Build: docker build -f Dockerfile.api -t report-service:latest .
+# Run:   docker run -p 8000:8000 report-service:latest
+# ============================================================
+
+# ============================================================
+# STAGE 1: Builder
+# ============================================================
+FROM python:3.11-slim as builder
+
+# Metadata
+LABEL maintainer="KKB Hackathon Team"
+LABEL description="Report Service - FastAPI Microservice"
+LABEL version="1.0.0"
+
+# Ortam değişkenleri
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+# Sistem bağımlılıkları
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gcc \
+    g++ \
+    build-essential \
+    libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Çalışma dizini
+WORKDIR /app
+
+# Requirements'ı kopyala ve bağımlılıkları yükle
+COPY requirements.txt .
+RUN pip install --upgrade pip && \
+    pip install --no-cache-dir -r requirements.txt
+
+# ============================================================
+# STAGE 2: Runtime
+# ============================================================
+FROM python:3.11-slim
+
+# Ortam değişkenleri
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PATH="/app/.local/bin:$PATH" \
+    PORT=8000 \
+    HOST=0.0.0.0
+
+# Runtime bağımlılıkları
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libpq5 \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Non-root user oluştur (güvenlik)
+RUN groupadd -r appuser && useradd -r -g appuser appuser
+
+# Çalışma dizini
+WORKDIR /app
+
+# Python bağımlılıklarını builder'dan kopyala
+COPY --from=builder /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
+COPY --from=builder /usr/local/bin /usr/local/bin
+
+# Uygulama kodunu kopyala
+COPY rg_scraper/ ./rg_scraper/
+COPY data_sources/ ./data_sources/
+COPY report_service.py .
+
+# Ownership değiştir
+RUN chown -R appuser:appuser /app
+
+# Non-root user'a geç
+USER appuser
+
+# Port aç
+EXPOSE 8000
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
+    CMD curl -f http://localhost:8000/health || exit 1
+
+# Uvicorn ile FastAPI'yi başlat
+CMD ["uvicorn", "report_service:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4"]
+
+# ============================================================
+# KULLANIM ÖRNEKLERİ
+# ============================================================
+#
+# 1. Development (reload ile):
+#    docker run -p 8000:8000 \
+#      -e RG_DATABASE_URL="postgresql://user:pass@db:5432/rg_yasak" \
+#      -v $(pwd):/app \
+#      report-service:latest \
+#      uvicorn report_service:app --host 0.0.0.0 --port 8000 --reload
+#
+# 2. Production (multi-worker):
+#    docker run -p 8000:8000 \
+#      -e RG_DATABASE_URL="postgresql://user:pass@db:5432/rg_yasak" \
+#      report-service:latest
+#
+# 3. Custom worker sayısı:
+#    docker run -p 8000:8000 \
+#      -e RG_DATABASE_URL="postgresql://user:pass@db:5432/rg_yasak" \
+#      report-service:latest \
+#      uvicorn report_service:app --host 0.0.0.0 --port 8000 --workers 8
+#
+# 4. Health check:
+#    curl http://localhost:8000/health
+#
+# 5. Interactive shell:
+#    docker run -it --rm report-service:latest /bin/bash
+#
+# ============================================================

@@ -1,0 +1,59 @@
+# ============================================================
+# RG SCRAPER - REQUIREMENTS
+# ============================================================
+# Resmi Gazete Yasaklama Kararları Scraper için gerekli kütüphaneler
+
+# Web Scraping & HTTP
+requests>=2.31.0
+urllib3>=2.0.0
+
+# PDF İşleme
+PyMuPDF>=1.23.0
+
+# Bilgisayarlı Görü (Computer Vision)
+opencv-python>=4.8.0
+numpy>=1.24.0
+
+# OCR (Optical Character Recognition)
+easyocr>=1.7.0
+torch>=2.0.0  # EasyOCR için (GPU desteği için)
+torchvision>=0.15.0
+
+# Veritabanı (Database)
+SQLAlchemy>=2.0.0
+psycopg2-binary>=2.9.0  # PostgreSQL için
+alembic>=1.12.0  # Database migrations
+
+# CLI (Command Line Interface)
+typer>=0.9.0
+rich>=13.0.0  # Güzel terminal çıktıları için
+
+# Fuzzy String Matching
+rapidfuzz>=3.0.0
+
+# Konfigürasyon
+python-dotenv>=1.0.0
+
+# Utilities
+python-dateutil>=2.8.0
+
+# ============================================================
+# FASTAPI BACKEND MIKROSERVIS
+# ============================================================
+# Streamlit'ten çağrılacak REST API servisi
+
+fastapi>=0.104.0
+uvicorn[standard]>=0.24.0
+pydantic>=2.0.0
+python-multipart>=0.0.6  # Form data için
+
+# ============================================================
+# TESTING
+# ============================================================
+# Unit ve integration testleri için
+
+pytest>=7.4.0
+pytest-cov>=4.1.0  # Code coverage
+pytest-mock>=3.11.0  # Mocking
+
+
